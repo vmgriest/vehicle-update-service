@@ -105,6 +105,56 @@ func validateNewCampaign(req createCampaignRequest) string {
 	return ""
 }
 
+// validateUpdateCampaign checks a PATCH body and returns the first problem, or
+// "" if it is fine.
+//
+// Every field is optional, but a field that IS present must be usable -- so
+// {"name": ""} is rejected the same way it would be on create. A body with no
+// fields at all is rejected too: it is almost always a client bug, and
+// silently doing nothing would hide it.
+func validateUpdateCampaign(req updateCampaignRequest) string {
+	if req.Name == nil && req.TargetVersion == nil && req.Status == nil {
+		return "no fields to update: provide at least one of name, target_version, status"
+	}
+
+	if req.Name != nil {
+		if msg := requiredString("name", req.Name); msg != "" {
+			return msg
+		}
+	}
+	if req.TargetVersion != nil {
+		if msg := requiredString("target_version", req.TargetVersion); msg != "" {
+			return msg
+		}
+	}
+	if req.Status != nil && !validStatus(*req.Status) {
+		return fmt.Sprintf("status must be %q or %q, got %q",
+			statusDraft, statusActive, *req.Status)
+	}
+
+	return ""
+}
+
+// validStatus reports whether s is a status the system recognises.
+func validStatus(s string) bool {
+	return s == statusDraft || s == statusActive
+}
+
+// validTransition reports whether a campaign may move from one status to
+// another.
+//
+// DRAFT -> ACTIVE is the normal path, and staying put is always fine so a
+// repeated activation is harmless. ACTIVE -> DRAFT is refused: once a campaign
+// is live, vehicles may already have been told to update, and there is no
+// meaningful sense in which that can be un-published. Cancelling a live
+// campaign is a different operation and would deserve its own status.
+func validTransition(from, to string) bool {
+	if from == to {
+		return true
+	}
+	return from == statusDraft && to == statusActive
+}
+
 // requiredString reports why a required field is unacceptable, or "" if it is
 // fine. A nil pointer means the key was absent; an empty or whitespace-only
 // value means it was present but unusable, and the two get different messages

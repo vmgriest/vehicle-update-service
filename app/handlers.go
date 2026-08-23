@@ -176,6 +176,121 @@ func (s *Server) addVehicleToCampaign(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, campaign)
 }
 
+// PATCH /campaigns/{id}
+//
+// Partial update: name, target_version, and status may each be supplied or
+// omitted. Status changes are checked against validTransition, so a live
+// campaign cannot quietly be moved back to DRAFT.
+func (s *Server) updateCampaign(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+
+	var req updateCampaignRequest
+	if err := decodeJSON(w, r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if msg := validateUpdateCampaign(req); msg != "" {
+		writeError(w, http.StatusBadRequest, msg)
+		return
+	}
+
+	ctx := r.Context()
+
+	// Fetching first gives the 404 and the current status in one go.
+	current, err := s.store.GetCampaign(ctx, id)
+	if err != nil {
+		if errors.Is(err, errNotFound) {
+			writeError(w, http.StatusNotFound, "campaign not found")
+			return
+		}
+		serverError(w, err)
+		return
+	}
+
+	if req.Status != nil && !validTransition(current.Status, *req.Status) {
+		writeError(w, http.StatusConflict, fmt.Sprintf(
+			"cannot change status from %s to %s", current.Status, *req.Status))
+		return
+	}
+
+	// Trimmed for the same reason as on create: stored values should not carry
+	// stray whitespace.
+	campaign, err := s.store.UpdateCampaign(ctx, id,
+		trimmed(req.Name), trimmed(req.TargetVersion), req.Status)
+	switch {
+	case errors.Is(err, errNotFound):
+		writeError(w, http.StatusNotFound, "campaign not found")
+	case err != nil:
+		serverError(w, err)
+	default:
+		writeJSON(w, http.StatusOK, campaign)
+	}
+}
+
+// DELETE /campaigns/{id}
+//
+// Returns 204 with no body, the usual answer for a successful delete. The
+// campaign's target codes and vehicle assignments go with it, by cascade.
+func (s *Server) deleteCampaign(w http.ResponseWriter, r *http.Request) {
+	err := s.store.DeleteCampaign(r.Context(), r.PathValue("id"))
+	switch {
+	case errors.Is(err, errNotFound):
+		writeError(w, http.StatusNotFound, "campaign not found")
+	case err != nil:
+		serverError(w, err)
+	default:
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+// DELETE /campaigns/{id}/vehicles/{vin}
+//
+// A vehicle that is not assigned to this campaign is a 404, not a silent
+// success. That is a deliberate difference from the add endpoint, which is
+// idempotent: there the VIN arrives in the body as part of a request to reach
+// a state, while here it names a specific assignment in the URL -- and asking
+// to delete something that is not there is the same 404 as fetching a campaign
+// that does not exist. It also means a mistyped VIN is reported rather than
+// swallowed.
+func (s *Server) removeVehicleFromCampaign(w http.ResponseWriter, r *http.Request) {
+	campaignID := r.PathValue("id")
+	vin := r.PathValue("vin")
+
+	ctx := r.Context()
+
+	// Checked separately so "no such campaign" and "that vehicle is not in this
+	// campaign" are different messages.
+	if _, err := s.store.GetCampaign(ctx, campaignID); err != nil {
+		if errors.Is(err, errNotFound) {
+			writeError(w, http.StatusNotFound, "campaign not found")
+			return
+		}
+		serverError(w, err)
+		return
+	}
+
+	err := s.store.RemoveVehicleFromCampaign(ctx, campaignID, vin)
+	switch {
+	case errors.Is(err, errNotFound):
+		writeError(w, http.StatusNotFound, fmt.Sprintf(
+			"vehicle %q is not assigned to this campaign", vin))
+	case err != nil:
+		serverError(w, err)
+	default:
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+// trimmed returns a pointer to the trimmed value, preserving nil so "field not
+// supplied" survives the round trip.
+func trimmed(v *string) *string {
+	if v == nil {
+		return nil
+	}
+	t := strings.TrimSpace(*v)
+	return &t
+}
+
 // writeJSON writes v with the given status code.
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")

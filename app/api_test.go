@@ -406,3 +406,179 @@ func countOccurrences(list []string, want string) int {
 	}
 	return n
 }
+
+// --- optional endpoints: update, delete, unassign -------------------------
+
+func TestUpdateCampaign(t *testing.T) {
+	srv := newTestServer(t)
+	createCampaign(t, srv, "campaign-1", sharedF150Code)
+
+	t.Run("updates only the fields supplied", func(t *testing.T) {
+		rec := do(t, srv, http.MethodPatch, "/campaigns/campaign-1",
+			`{"name":"Renamed"}`)
+		requireStatus(t, rec, http.StatusOK)
+
+		c := decodeBody[Campaign](t, rec)
+		if c.Name != "Renamed" {
+			t.Errorf("name = %q, want Renamed", c.Name)
+		}
+		// Everything else must survive untouched.
+		if c.TargetVersion != "4.3.0" || c.Status != statusDraft {
+			t.Errorf("unrelated fields changed: %+v", c)
+		}
+		assertSameVINs(t, c.VehicleVINs, f150VINs)
+	})
+
+	t.Run("updates several fields at once", func(t *testing.T) {
+		rec := do(t, srv, http.MethodPatch, "/campaigns/campaign-1",
+			`{"name":"Both","target_version":"5.0.0"}`)
+		requireStatus(t, rec, http.StatusOK)
+
+		c := decodeBody[Campaign](t, rec)
+		if c.Name != "Both" || c.TargetVersion != "5.0.0" {
+			t.Errorf("got %+v", c)
+		}
+	})
+}
+
+func TestCampaignStatusTransitions(t *testing.T) {
+	srv := newTestServer(t)
+	createCampaign(t, srv, "campaign-1", "")
+
+	t.Run("new campaigns start as DRAFT", func(t *testing.T) {
+		rec := do(t, srv, http.MethodGet, "/campaigns/campaign-1", "")
+		requireStatus(t, rec, http.StatusOK)
+		if c := decodeBody[Campaign](t, rec); c.Status != statusDraft {
+			t.Errorf("status = %q, want DRAFT", c.Status)
+		}
+	})
+
+	t.Run("DRAFT to ACTIVE is allowed", func(t *testing.T) {
+		rec := do(t, srv, http.MethodPatch, "/campaigns/campaign-1", `{"status":"ACTIVE"}`)
+		requireStatus(t, rec, http.StatusOK)
+		if c := decodeBody[Campaign](t, rec); c.Status != statusActive {
+			t.Errorf("status = %q, want ACTIVE", c.Status)
+		}
+	})
+
+	t.Run("activating an already-active campaign is a no-op", func(t *testing.T) {
+		rec := do(t, srv, http.MethodPatch, "/campaigns/campaign-1", `{"status":"ACTIVE"}`)
+		requireStatus(t, rec, http.StatusOK)
+	})
+
+	t.Run("ACTIVE back to DRAFT is refused", func(t *testing.T) {
+		rec := do(t, srv, http.MethodPatch, "/campaigns/campaign-1", `{"status":"DRAFT"}`)
+		requireError(t, rec, http.StatusConflict)
+
+		// And the campaign must still be ACTIVE.
+		get := do(t, srv, http.MethodGet, "/campaigns/campaign-1", "")
+		if c := decodeBody[Campaign](t, get); c.Status != statusActive {
+			t.Errorf("status changed anyway: %q", c.Status)
+		}
+	})
+}
+
+func TestUpdateCampaignRejectsBadRequests(t *testing.T) {
+	srv := newTestServer(t)
+	createCampaign(t, srv, "campaign-1", "")
+
+	for _, tt := range []struct{ name, body string }{
+		{"no fields at all", `{}`},
+		{"empty name", `{"name":""}`},
+		{"whitespace target_version", `{"target_version":"  "}`},
+		{"unknown status", `{"status":"PAUSED"}`},
+		{"lowercase status", `{"status":"active"}`},
+		{"id is not updatable", `{"id":"something-else"}`},
+		{"re-targeting is not supported", `{"target_feature_codes":["B7STG"]}`},
+		{"malformed json", `{`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := do(t, srv, http.MethodPatch, "/campaigns/campaign-1", tt.body)
+			requireError(t, rec, http.StatusBadRequest)
+		})
+	}
+
+	t.Run("unknown campaign", func(t *testing.T) {
+		rec := do(t, srv, http.MethodPatch, "/campaigns/nope", `{"name":"x"}`)
+		requireError(t, rec, http.StatusNotFound)
+	})
+}
+
+func TestDeleteCampaign(t *testing.T) {
+	srv := newTestServer(t)
+	createCampaign(t, srv, "campaign-1", sharedF150Code)
+
+	rec := do(t, srv, http.MethodDelete, "/campaigns/campaign-1", "")
+	requireStatus(t, rec, http.StatusNoContent)
+	if rec.Body.Len() != 0 {
+		t.Errorf("204 should have an empty body, got %q", rec.Body.String())
+	}
+
+	// Gone from both the collection and the single-item route.
+	if n := countCampaigns(t, srv); n != 0 {
+		t.Errorf("%d campaigns left after delete", n)
+	}
+	requireError(t, do(t, srv, http.MethodGet, "/campaigns/campaign-1", ""), http.StatusNotFound)
+
+	t.Run("deleting again is 404", func(t *testing.T) {
+		requireError(t, do(t, srv, http.MethodDelete, "/campaigns/campaign-1", ""), http.StatusNotFound)
+	})
+
+	t.Run("the vehicles themselves survive", func(t *testing.T) {
+		list := do(t, srv, http.MethodGet, "/vehicles", "")
+		requireStatus(t, list, http.StatusOK)
+		if v := decodeBody[[]Vehicle](t, list); len(v) != 25 {
+			t.Errorf("got %d vehicles after deleting a campaign, want 25", len(v))
+		}
+	})
+}
+
+func TestRemoveVehicleFromCampaign(t *testing.T) {
+	srv := newTestServer(t)
+	createCampaign(t, srv, "campaign-1", sharedF150Code)
+
+	t.Run("removes one vehicle and leaves the rest", func(t *testing.T) {
+		rec := do(t, srv, http.MethodDelete, "/campaigns/campaign-1/vehicles/"+f150VIN, "")
+		requireStatus(t, rec, http.StatusNoContent)
+
+		get := do(t, srv, http.MethodGet, "/campaigns/campaign-1", "")
+		c := decodeBody[Campaign](t, get)
+		if countOccurrences(c.VehicleVINs, f150VIN) != 0 {
+			t.Errorf("%s still assigned: %v", f150VIN, c.VehicleVINs)
+		}
+		if len(c.VehicleVINs) != 3 {
+			t.Errorf("got %d VINs, want the other 3", len(c.VehicleVINs))
+		}
+	})
+
+	t.Run("the vehicle itself is not deleted", func(t *testing.T) {
+		list := do(t, srv, http.MethodGet, "/vehicles", "")
+		if v := decodeBody[[]Vehicle](t, list); len(v) != 25 {
+			t.Errorf("got %d vehicles, want 25", len(v))
+		}
+	})
+
+	t.Run("removing it again is 404", func(t *testing.T) {
+		rec := do(t, srv, http.MethodDelete, "/campaigns/campaign-1/vehicles/"+f150VIN, "")
+		requireError(t, rec, http.StatusNotFound)
+	})
+
+	t.Run("a vehicle that was never assigned is 404", func(t *testing.T) {
+		rec := do(t, srv, http.MethodDelete, "/campaigns/campaign-1/vehicles/"+escapeVIN, "")
+		requireError(t, rec, http.StatusNotFound)
+	})
+
+	t.Run("unknown campaign is 404", func(t *testing.T) {
+		rec := do(t, srv, http.MethodDelete, "/campaigns/nope/vehicles/"+f150VIN, "")
+		requireError(t, rec, http.StatusNotFound)
+	})
+
+	t.Run("a removed vehicle can be added back", func(t *testing.T) {
+		add := do(t, srv, http.MethodPost, "/campaigns/campaign-1/vehicles",
+			`{"vin":"`+f150VIN+`"}`)
+		requireStatus(t, add, http.StatusOK)
+		if c := decodeBody[Campaign](t, add); countOccurrences(c.VehicleVINs, f150VIN) != 1 {
+			t.Errorf("re-add did not restore exactly one entry: %v", c.VehicleVINs)
+		}
+	})
+}

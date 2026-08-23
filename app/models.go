@@ -42,6 +42,31 @@ type addVehicleRequest struct {
 	VIN *string `json:"vin"`
 }
 
+// updateCampaignRequest is the PATCH /campaigns/{id} body.
+//
+// PATCH is a partial update: a field that is absent is left alone, which is
+// exactly what a nil pointer means here. Note what is NOT in this struct --
+// `id` and `target_feature_codes`. Because the decoder rejects unknown fields,
+// sending either one is reported as an error rather than silently ignored:
+//
+//   - id identifies the campaign and is part of the URL, so changing it would
+//     mean creating a different campaign.
+//   - re-targeting after creation is a real product question (do vehicles
+//     matched by a removed code stay assigned, or get pulled out?) and is left
+//     out rather than answered by accident.
+type updateCampaignRequest struct {
+	Name          *string `json:"name"`
+	TargetVersion *string `json:"target_version"`
+	Status        *string `json:"status"`
+}
+
+// Campaign lifecycle. A campaign is drafted, then activated when it is ready
+// to ship. These match the CHECK constraint on campaigns.status.
+const (
+	statusDraft  = "DRAFT"
+	statusActive = "ACTIVE"
+)
+
 // errorResponse is the shape every failed request returns, so a client can
 // parse one structure no matter which endpoint failed.
 type errorResponse struct {

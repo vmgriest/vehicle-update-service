@@ -82,8 +82,12 @@ func setupTestDB() (*pgxpool.Pool, error) {
 
 	// connectDB and runSeed both read these, so point them at the test
 	// database and the real fixture file.
-	os.Setenv("DATABASE_URL", dsn)
-	os.Setenv("SEED_FILE", filepath.Join(root, "data", "vehicles.json"))
+	if err := os.Setenv("DATABASE_URL", dsn); err != nil {
+		return nil, fmt.Errorf("set DATABASE_URL: %w", err)
+	}
+	if err := os.Setenv("SEED_FILE", filepath.Join(root, "data", "vehicles.json")); err != nil {
+		return nil, fmt.Errorf("set SEED_FILE: %w", err)
+	}
 
 	ctx := context.Background()
 	pool, err := connectDB(ctx) // also applies schema.sql

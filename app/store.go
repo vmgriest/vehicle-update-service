@@ -283,6 +283,64 @@ func (s *Store) AddVehicleToCampaign(ctx context.Context, campaignID, vin string
 	return nil
 }
 
+// UpdateCampaign applies a partial update and returns the campaign as it now
+// stands, or errNotFound.
+//
+// A nil pointer means "leave this column alone". Passing them straight through
+// to COALESCE(NULL, column) keeps the whole thing one static statement --
+// building the SET clause dynamically from whichever fields were supplied
+// would mean assembling SQL strings at runtime, which is both harder to read
+// and the usual doorway to injection bugs.
+func (s *Store) UpdateCampaign(ctx context.Context, id string, name, targetVersion, status *string) (*Campaign, error) {
+	tag, err := s.pool.Exec(ctx, `
+		UPDATE campaigns
+		SET name           = COALESCE($2, name),
+		    target_version = COALESCE($3, target_version),
+		    status         = COALESCE($4, status)
+		WHERE id = $1`, id, name, targetVersion, status)
+	if err != nil {
+		return nil, fmt.Errorf("update campaign: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return nil, errNotFound
+	}
+
+	return getCampaign(ctx, s.pool, id)
+}
+
+// DeleteCampaign removes a campaign, or returns errNotFound.
+//
+// No cleanup is needed for the target codes or the vehicle assignments: both
+// tables declare ON DELETE CASCADE, so the database removes them. Doing it in
+// application code would be three statements that could half-succeed.
+func (s *Store) DeleteCampaign(ctx context.Context, id string) error {
+	tag, err := s.pool.Exec(ctx, `DELETE FROM campaigns WHERE id = $1`, id)
+	if err != nil {
+		return fmt.Errorf("delete campaign: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return errNotFound
+	}
+	return nil
+}
+
+// RemoveVehicleFromCampaign unassigns one vehicle, or returns errNotFound when
+// that vehicle was not assigned to that campaign in the first place.
+//
+// Only the assignment row goes; the vehicle itself is untouched.
+func (s *Store) RemoveVehicleFromCampaign(ctx context.Context, campaignID, vin string) error {
+	tag, err := s.pool.Exec(ctx,
+		`DELETE FROM campaign_vehicles WHERE campaign_id = $1 AND vin = $2`,
+		campaignID, vin)
+	if err != nil {
+		return fmt.Errorf("remove vehicle from campaign: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return errNotFound
+	}
+	return nil
+}
+
 // isPgError reports whether err is a Postgres error with the given SQLSTATE.
 func isPgError(err error, code string) bool {
 	var pgErr *pgconn.PgError

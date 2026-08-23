@@ -91,6 +91,93 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
 
+    patch:
+      summary: Update a campaign
+      description: |
+        Partial update. Any field omitted is left unchanged. `id` and
+        `target_feature_codes` are not updatable and are rejected as unknown
+        fields. Status may go DRAFT -> ACTIVE, but not back.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              minProperties: 1
+              properties:
+                name: { type: string, example: "Autumn software update" }
+                target_version: { type: string, example: "5.0.0" }
+                status: { type: string, enum: [DRAFT, ACTIVE] }
+      responses:
+        "200":
+          description: The updated campaign
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Campaign" }
+        "400":
+          description: No fields supplied, an empty value, or an unknown status
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: No campaign with this id
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: Illegal status change, such as ACTIVE back to DRAFT
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+    delete:
+      summary: Delete a campaign
+      description: |
+        Also removes the campaign's target feature codes and its vehicle
+        assignments, by cascade. The vehicles themselves are untouched.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "204":
+          description: Deleted; no body
+        "404":
+          description: No campaign with this id
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /campaigns/{id}/vehicles/{vin}:
+    delete:
+      summary: Remove a vehicle from a campaign
+      description: |
+        Removes only the assignment, not the vehicle. A vehicle that is not
+        assigned to this campaign is a 404 rather than a silent success, so a
+        mistyped VIN is reported.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: vin
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "204":
+          description: Assignment removed; no body
+        "404":
+          description: No such campaign, or that vehicle is not assigned to it
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
   /campaigns/{id}/vehicles:
     post:
       summary: Add a vehicle to a campaign

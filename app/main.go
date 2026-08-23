@@ -36,10 +36,11 @@ import (
 // The schema is embedded so the binary carries it and `go run .` works from
 // anywhere, with no separate migration step to remember.
 //
-// go:embed is a compiler directive, not a comment: it tells Go to read
-// schema.sql at build time and store its contents in this string variable. The
-// binary then carries the schema inside it, so there is no separate .sql file
-// to ship or lose.
+// The line below is a compiler directive, not a comment. It tells Go to read
+// schema.sql at build time and store its contents in this string variable, so
+// the binary carries the schema inside it and there is no separate .sql file
+// to ship or lose. Note there is no space after the slashes -- with one, it is
+// just a comment and the embed silently does not happen.
 //
 //go:embed schema.sql
 var schemaSQL string
@@ -123,7 +124,10 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /campaigns", s.listCampaigns)
 	mux.HandleFunc("POST /campaigns", s.createCampaign)
 	mux.HandleFunc("GET /campaigns/{id}", s.getCampaign)
+	mux.HandleFunc("PATCH /campaigns/{id}", s.updateCampaign)
+	mux.HandleFunc("DELETE /campaigns/{id}", s.deleteCampaign)
 	mux.HandleFunc("POST /campaigns/{id}/vehicles", s.addVehicleToCampaign)
+	mux.HandleFunc("DELETE /campaigns/{id}/vehicles/{vin}", s.removeVehicleFromCampaign)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"status":"ok"}`))

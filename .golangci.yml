@@ -1,0 +1,35 @@
+# Linting configuration.
+#
+# Kept to well-established, low-false-positive checks. The point is to fail on
+# real problems, not to enforce style opinions -- gofmt already settles those.
+#
+#   golangci-lint run
+#
+# Install with:
+#   go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest
+version: "2"
+
+linters:
+  enable:
+    - errcheck      # an ignored error is the most common Go bug
+    - govet         # the checks the compiler stops just short of
+    - ineffassign   # a value assigned and never read is usually a typo
+    - staticcheck   # correctness and simplification
+    - unused        # dead code
+    - bodyclose     # an unclosed HTTP response body leaks a connection
+    - errorlint     # forces errors.Is/As instead of == on wrapped errors
+    - rowserrcheck  # a missed rows.Err() silently truncates a result set
+    - sqlclosecheck # an unclosed rows leaks a connection from the pool
+    - misspell      # typos in comments and strings
+
+  settings:
+    errcheck:
+      # Failing to write a response body cannot be reported to the client --
+      # the status line is already sent. These calls are deliberately marked
+      # with `_ =` at the call site; this stops the linter arguing about it.
+      check-blank: false
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
