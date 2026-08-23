@@ -1,0 +1,56 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+
+    # A real Postgres, not a mock. Most of the logic is SQL -- ON CONFLICT,
+    # transactions, array_agg -- so testing it against anything else would be
+    # testing the wrong thing.
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: ota
+          POSTGRES_PASSWORD: ci-not-a-secret
+          POSTGRES_DB: ota_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ota"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      DATABASE_URL: postgres://ota:ci-not-a-secret@localhost:5432/ota_test?sslmode=disable
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+          cache: true
+
+      - name: Check formatting
+        run: test -z "$(gofmt -s -l . | tee /dev/stderr)"
+
+      - name: Check go.mod is tidy
+        run: go mod tidy && git diff --exit-code go.mod go.sum
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Lint
+        uses: golangci/golangci-lint-action@v6
+        with:
+          version: latest
+
+      - name: Test
+        run: go test ./... -count=1 -race

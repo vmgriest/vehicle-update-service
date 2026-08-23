@@ -1,0 +1,29 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: ota_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-ota}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-ota}
+    ports:
+      # Host port is configurable so this never collides with a locally
+      # installed Postgres already holding 5432.
+      - "${POSTGRES_PORT:-5433}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      # Creates the separate test database on first boot. Mounted as a single
+      # file, so no folder is needed just to hold one script.
+      - ./create-test-db.sh:/docker-entrypoint-initdb.d/create-test-db.sh:ro
+    healthcheck:
+      # Lets `docker compose up --wait` block until Postgres actually accepts
+      # queries, so the app never starts against a database that is not ready.
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-ota} -d ${POSTGRES_DB:-ota}"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+
+volumes:
+  pgdata:

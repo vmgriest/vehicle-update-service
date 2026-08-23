@@ -1,0 +1,28 @@
+# Linting config. Kept to well-established checks -- a take-home should fail
+# the build on real problems, not on style opinions.
+version: "2"
+
+linters:
+  enable:
+    - errcheck      # unchecked errors are the most common Go bug
+    - govet
+    - ineffassign
+    - staticcheck
+    - unused
+    - bodyclose     # leaked HTTP response bodies
+    - errorlint     # requires errors.Is/As instead of == comparison
+    - rowserrcheck  # a missed rows.Err() silently truncates a result set
+    - sqlclosecheck
+    - misspell
+
+  exclusions:
+    rules:
+      # Table-driven tests routinely ignore errors on purpose.
+      - path: _test\.go
+        linters:
+          - errcheck
+
+formatters:
+  enable:
+    - gofmt
+    - goimports

@@ -1,0 +1,26 @@
+# Secrets — never commit. .env.example documents the shape instead.
+.env
+.env.*
+!.env.example
+
+# Not part of the submission: the take-home prompt itself, and my own
+# working notes on how I planned to build it.
+ASSIGNMENT.md
+PLAN.md
+
+# Build output
+/bin/
+/tmp/
+*.exe
+*.exe~
+
+# Go test / coverage artifacts
+*.test
+*.out
+coverage.html
+
+# Editor / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

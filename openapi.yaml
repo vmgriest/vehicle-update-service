@@ -1,0 +1,189 @@
+openapi: 3.1.0
+info:
+  title: OTA Campaign API
+  version: 1.0.0
+  description: |
+    Manages over-the-air software update campaigns for vehicles.
+
+    A campaign may target a set of feature codes. On creation, every vehicle
+    carrying at least one target code is assigned to the campaign. Vehicles may
+    also be added by hand, in which case they need not match any target code.
+
+servers:
+  - url: http://localhost:8080
+
+paths:
+  /healthz:
+    get:
+      summary: Liveness probe
+      responses:
+        "200":
+          description: Service is up
+
+  /vehicles:
+    get:
+      summary: List all vehicles
+      responses:
+        "200":
+          description: Every vehicle, each with its feature codes
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Vehicle" }
+
+  /campaigns:
+    get:
+      summary: List all campaigns
+      responses:
+        "200":
+          description: Every campaign
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Campaign" }
+    post:
+      summary: Create a campaign
+      description: |
+        Assigns every vehicle carrying at least one of `target_feature_codes`.
+        If any supplied code is malformed or is not present on any vehicle, the
+        entire request is rejected and no campaign is created.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateCampaignRequest" }
+      responses:
+        "201":
+          description: Campaign created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Campaign" }
+        "400":
+          description: Missing/empty required field, or a malformed or unknown feature code
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: A campaign with this id already exists
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /campaigns/{id}:
+    get:
+      summary: Get one campaign
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: The campaign
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Campaign" }
+        "404":
+          description: No campaign with this id
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /campaigns/{id}/vehicles:
+    post:
+      summary: Add a vehicle to a campaign
+      description: |
+        The vehicle does not need to match the campaign's target feature codes.
+        Adding an already-assigned vehicle is a no-op and does not duplicate it.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [vin]
+              properties:
+                vin: { type: string, example: "1FTFW1E89PFA12345" }
+      responses:
+        "200":
+          description: The updated campaign
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Campaign" }
+        "400":
+          description: Missing or empty vin
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: No such campaign, or no such vehicle
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+components:
+  schemas:
+    Vehicle:
+      type: object
+      required: [vin, model, software_version, feature_codes]
+      properties:
+        vin: { type: string, example: "1FTFW1E89PFA12345" }
+        model: { type: string, example: "F150" }
+        software_version: { type: string, example: "4.2.1" }
+        feature_codes:
+          type: array
+          items: { $ref: "#/components/schemas/FeatureCode" }
+
+    FeatureCode:
+      type: string
+      pattern: "^(?=.*[A-Z])(?=.*[0-9])[A-Z0-9]{5}$"
+      description: Exactly five characters, uppercase letters and digits only, at least one of each.
+      example: "B7STG"
+
+    Campaign:
+      type: object
+      required: [id, name, target_version, status, target_feature_codes, vehicle_vins]
+      properties:
+        id: { type: string, example: "campaign-1" }
+        name: { type: string, example: "Summer software update" }
+        target_version: { type: string, example: "4.3.0" }
+        status: { type: string, enum: [DRAFT, ACTIVE] }
+        target_feature_codes:
+          type: array
+          items: { $ref: "#/components/schemas/FeatureCode" }
+        vehicle_vins:
+          type: array
+          description: Every VIN assigned to the campaign, by targeting or by hand.
+          items: { type: string }
+
+    CreateCampaignRequest:
+      type: object
+      required: [id, name, target_version]
+      properties:
+        id: { type: string, example: "campaign-1" }
+        name: { type: string, example: "Summer software update" }
+        target_version: { type: string, example: "4.3.0" }
+        target_feature_codes:
+          type: array
+          description: Optional. If omitted or empty, no vehicles are auto-assigned.
+          items: { $ref: "#/components/schemas/FeatureCode" }
+
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error: { type: string, example: "validation failed" }
+        details:
+          type: array
+          items:
+            type: object
+            properties:
+              field: { type: string, example: "target_feature_codes" }
+              message: { type: string, example: "unknown feature code: ZZZZZ" }
