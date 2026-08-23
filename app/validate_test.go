@@ -2,6 +2,15 @@ package main
 
 // Unit tests for the input rules. No database, no HTTP -- these run under
 // `go test -short`.
+//
+// Every test here is "table-driven", the standard Go pattern: instead of
+// writing one function per case, you declare a slice of cases and loop over
+// them. It keeps the cases readable as a list, and t.Run gives each one its own
+// name in the output so a failure says exactly which case broke.
+//
+// Go finds these automatically: any function named TestXxx(t *testing.T) in a
+// file ending _test.go is a test. The *testing.T is how you report failures --
+// t.Errorf marks the test failed but keeps going, t.Fatalf stops immediately.
 
 import (
 	"reflect"
@@ -35,6 +44,8 @@ func TestValidFeatureCode(t *testing.T) {
 		{"non-ascii", "B7STé", false},
 	}
 
+	// range walks the slice; the underscore discards the index, which we do not
+	// need. t.Run makes each case a named subtest.
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := validFeatureCode(tt.code); got != tt.want {
@@ -72,6 +83,10 @@ func TestNormalizeFeatureCodes(t *testing.T) {
 }
 
 func TestValidateNewCampaign(t *testing.T) {
+	// createCampaignRequest uses pointer fields so a missing key and an empty
+	// value can be told apart. Go has no way to write &"literal", so these two
+	// tiny helpers take a value and hand back its address.
+	// `c ...string` is a variadic parameter: codes("A","B") arrives as a slice.
 	str := func(s string) *string { return &s }
 	codes := func(c ...string) *[]string { return &c }
 

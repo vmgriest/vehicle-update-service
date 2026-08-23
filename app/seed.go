@@ -67,7 +67,11 @@ func runSeed() error {
 	if err != nil {
 		return fmt.Errorf("begin transaction: %w", err)
 	}
-	defer func() { _ = tx.Rollback(ctx) }() // no-op once Commit has succeeded
+	// Deferred rollback is the standard Go transaction safety net: if anything
+	// below returns early, the transaction is undone. Once Commit succeeds the
+	// rollback does nothing. `_ =` explicitly discards the error to show it is
+	// ignored on purpose.
+	defer func() { _ = tx.Rollback(ctx) }()
 
 	before, err := countSeedRows(ctx, tx)
 	if err != nil {

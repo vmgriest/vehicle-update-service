@@ -3,9 +3,9 @@
 A REST API for managing over-the-air software update campaigns for vehicles.
 Go + PostgreSQL.
 
-> **Status: complete and tested.** All five endpoints are implemented, with 17
-> tests covering the success and error cases. What is left is the wrap-up notes
-> below (time spent). See [PLAN.md](PLAN.md).
+> **Status: complete.** All five endpoints are implemented, with 17 tests
+> covering the success and error cases. Assumptions, known gaps, and next steps
+> are at the bottom of this file.
 
 ## Requirements
 
@@ -54,6 +54,9 @@ they run in does not matter.
 
 ## Example requests
 
+`jq` is only used to pretty-print the output; drop the `| jq` if you do not
+have it installed.
+
 ```bash
 # List vehicles
 curl -s localhost:8080/vehicles | jq
@@ -80,7 +83,12 @@ curl -s -X POST localhost:8080/campaigns/campaign-1/vehicles \
   -H 'Content-Type: application/json' \
   -d '{"vin": "1FMCU9G68MUA23456"}' | jq
 
-# Unknown feature code -> 400, and no campaign is created
+# A well-formed code that is on no vehicle -> 400, and no campaign is created
+curl -s -i -X POST localhost:8080/campaigns \
+  -H 'Content-Type: application/json' \
+  -d '{"id":"bad","name":"x","target_version":"1.0","target_feature_codes":["ZZZZ9"]}'
+
+# A malformed code (no digit) -> 400, with a message saying why
 curl -s -i -X POST localhost:8080/campaigns \
   -H 'Content-Type: application/json' \
   -d '{"id":"bad","name":"x","target_version":"1.0","target_feature_codes":["ZZZZZ"]}'
@@ -128,7 +136,6 @@ data/vehicles.json    seed data (this path is set by the assignment)
 docker-compose.yml    PostgreSQL
 create-test-db.sh     creates the test database on first container boot
 openapi.yaml          API contract
-PLAN.md               what is left to build, and how long it should take
 ```
 
 `app/` is the only folder holding Go code, so `go run ./app` runs the server and
@@ -226,7 +233,7 @@ gofmt -s -w . && go vet ./...  # format and check
 
 ## Notes
 
-**Time spent:** _to be filled in on completion._
+**Time spent:** 4 hours and 35 minutes
 
 **Assumptions**
 
@@ -240,4 +247,40 @@ gofmt -s -w . && go vet ./...  # format and check
 - VIN format is not validated beyond being non-empty; the spec does not ask for
   it, and a strict 17-character rule would reject test data.
 
-**Known gaps:** listed in [PLAN.md](PLAN.md).
+**Known gaps**
+
+These are deliberate, not oversights:
+
+- **No authentication.** The assignment says it is not expected.
+- **No pagination.** There are 25 vehicles, so `GET /vehicles` and
+  `GET /campaigns` return everything. At real scale both would need a cursor.
+- **No migration tool.** `app/schema.sql` uses `CREATE TABLE IF NOT EXISTS` and
+  is applied at startup, which is enough for a project this size. The cost is
+  that it cannot alter a table that already exists, so **changing the schema
+  means `docker compose down -v` and re-seeding**. A service that had to change
+  a live schema without downtime would need versioned migrations.
+- **No campaign rollout mechanics.** No download tracking, staged rollout, or
+  vehicle-side state -- the assignment scopes to managing campaigns.
+- **No linting or CI.** Skipped by choice; easy to add later.
+- **Campaign status is stored but never changes.** Every campaign is `DRAFT`;
+  there is no endpoint to activate one.
+- **Feature codes cannot be created through the API.** They arrive only through
+  seeding, which is exactly what makes "unknown code" a meaningful error.
+- **`GET /campaigns` has no filtering or sorting options.** Results come back
+  oldest-first.
+
+**Next steps**
+
+In the order I would do them:
+
+1. **The remaining optional improvements** -- `PATCH` and `DELETE
+   /campaigns/{id}`, `DELETE /campaigns/{id}/vehicles/{vin}`, and an endpoint
+   to move a campaign from `DRAFT` to `ACTIVE`. Delete is nearly free because
+   the foreign keys already cascade.
+2. **Pagination** on the two list endpoints, before the vehicle count grows.
+3. **Versioned migrations**, if the schema ever has to change on a database
+   that cannot be dropped.
+4. **Authentication**, since campaigns push software to real vehicles and the
+   write endpoints have none.
+5. **CI**, running `go test ./...` against a Postgres service container on
+   every push.

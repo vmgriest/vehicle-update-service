@@ -20,6 +20,11 @@ type Server struct {
 // client can stream an unbounded body and exhaust the server's memory.
 const maxRequestBodyBytes = 1 << 20 // 1 MiB
 
+// Every handler has this same shape, which is what net/http requires:
+// w is where the response is written, r holds the incoming request.
+// `(s *Server)` before the name makes it a method on Server, so handlers reach
+// the database through s.store rather than a global variable.
+//
 // GET /vehicles
 func (s *Server) listVehicles(w http.ResponseWriter, r *http.Request) {
 	vehicles, err := s.store.ListVehicles(r.Context())
@@ -43,6 +48,8 @@ func (s *Server) listCampaigns(w http.ResponseWriter, r *http.Request) {
 // GET /campaigns/{id}
 func (s *Server) getCampaign(w http.ResponseWriter, r *http.Request) {
 	campaign, err := s.store.GetCampaign(r.Context(), r.PathValue("id"))
+	// errors.Is unwraps layers of wrapping to ask "is this ultimately that
+	// error?" -- the reason errNotFound survives being wrapped by %w.
 	switch {
 	case errors.Is(err, errNotFound):
 		writeError(w, http.StatusNotFound, "campaign not found")

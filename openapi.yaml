@@ -186,4 +186,4 @@ components:
             type: object
             properties:
               field: { type: string, example: "target_feature_codes" }
-              message: { type: string, example: "unknown feature code: ZZZZZ" }
+              message: { type: string, example: "unknown feature codes (not present on any vehicle): ZZZZ9" }

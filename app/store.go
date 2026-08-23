@@ -27,6 +27,8 @@ const (
 // querier is the subset of pgx both *pgxpool.Pool and pgx.Tx satisfy. It lets
 // the read helpers below run either on the pool directly or inside an open
 // transaction, without duplicating their SQL.
+// An interface in Go lists methods a type must have. Any type with these two
+// methods satisfies it automatically -- there is no "implements" keyword.
 type querier interface {
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
@@ -39,6 +41,9 @@ type querier interface {
 // would. array_agg over a LEFT JOIN yields {NULL} rather than {} for a vehicle
 // with no codes, hence array_remove.
 func (s *Store) ListVehicles(ctx context.Context) ([]Vehicle, error) {
+	// Query sends SQL and returns a cursor over the results. $1, $2 ... are
+	// placeholders; values are sent separately from the SQL text, which is what
+	// makes SQL injection impossible here.
 	rows, err := s.pool.Query(ctx, `
 		SELECT v.vin,
 		       v.model,
@@ -51,7 +56,7 @@ func (s *Store) ListVehicles(ctx context.Context) ([]Vehicle, error) {
 	if err != nil {
 		return nil, fmt.Errorf("list vehicles: %w", err)
 	}
-	defer rows.Close()
+	defer rows.Close() // always release the cursor, even on an early return
 
 	// Starts empty rather than nil so an empty table encodes as [] and not null.
 	vehicles := []Vehicle{}
@@ -199,6 +204,9 @@ func scanCampaign(row interface{ Scan(...any) error }) (*Campaign, error) {
 // All of it happens in one transaction: a campaign must never end up stored
 // without the vehicles its target codes selected.
 func (s *Store) CreateCampaign(ctx context.Context, c Campaign) (*Campaign, error) {
+	// A transaction groups statements so they all take effect or none do.
+	// %w wraps the original error, so callers can still inspect it with
+	// errors.Is / errors.As further up.
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("begin transaction: %w", err)

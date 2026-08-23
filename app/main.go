@@ -36,6 +36,11 @@ import (
 // The schema is embedded so the binary carries it and `go run .` works from
 // anywhere, with no separate migration step to remember.
 //
+// go:embed is a compiler directive, not a comment: it tells Go to read
+// schema.sql at build time and store its contents in this string variable. The
+// binary then carries the schema inside it, so there is no separate .sql file
+// to ship or lose.
+//
 //go:embed schema.sql
 var schemaSQL string
 
@@ -54,6 +59,11 @@ func main() {
 }
 
 func runServer() error {
+	// A context carries cancellation down a call chain. NotifyContext cancels
+	// this one when you press Ctrl+C (SIGINT) or the OS asks the process to
+	// quit (SIGTERM), which is how the graceful shutdown below is triggered.
+	// `defer` schedules stop() to run when this function returns, no matter
+	// which path it returns by -- Go's version of a finally block.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -76,6 +86,9 @@ func runServer() error {
 		IdleTimeout:  60 * time.Second,
 	}
 
+	// ListenAndServe blocks forever, so it runs in a goroutine (a lightweight
+	// thread) and reports failure back over a channel. Without this, the select
+	// below could never also watch for the shutdown signal.
 	errCh := make(chan error, 1)
 	go func() {
 		log.Printf("listening on http://localhost:%s", port)
@@ -84,6 +97,8 @@ func runServer() error {
 		}
 	}()
 
+	// select waits on several channels at once and proceeds with whichever is
+	// ready first: either the server failed, or a shutdown signal arrived.
 	select {
 	case err := <-errCh:
 		return err

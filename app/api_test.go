@@ -2,6 +2,16 @@ package main
 
 // End-to-end tests: a request goes through the real routing table, the real
 // handlers, and a real PostgreSQL loaded with the real 25-vehicle fixture.
+//
+// These are the tests that prove the API behaves as the assignment describes.
+// Nothing is mocked. httptest.NewRequest builds a request in memory and
+// httptest.NewRecorder captures the response, so no network or port is
+// involved -- it is the same handler code the real server runs, just called
+// directly. That makes them fast (the whole suite is about 4 seconds) while
+// still exercising routing, JSON encoding, SQL, and transactions for real.
+//
+// Shared helpers (newTestServer, do, decodeBody, requireStatus) live in
+// main_test.go.
 
 import (
 	"net/http"

@@ -1,6 +1,9 @@
 package main
 
-// Shared test setup.
+// Shared test setup: helpers every test file uses.
+//
+// Go runs all _test.go files in a package together, so anything defined here
+// is available to validate_test.go and api_test.go without importing.
 //
 // The integration tests run against a real PostgreSQL, not a mock: most of the
 // behaviour worth testing here lives in SQL -- ON CONFLICT, transactions,
@@ -37,10 +40,14 @@ var (
 func newTestServer(t *testing.T) *Server {
 	t.Helper()
 
+	// t.Helper() tells Go this is a helper, so a failure reported here points
+	// at the calling test's line rather than this file's.
 	if testing.Short() {
 		t.Skip("skipping: needs PostgreSQL (run without -short)")
 	}
 
+	// sync.Once guarantees setup runs exactly once no matter how many tests
+	// call this, so the schema and seed happen a single time per `go test` run.
 	testDBOnce.Do(func() { testPool, testDBErr = setupTestDB() })
 	if testDBErr != nil {
 		t.Fatalf("test database unavailable: %v\n\nIs `docker compose up -d` running?", testDBErr)
@@ -162,6 +169,11 @@ func do(t *testing.T, srv *Server, method, path, body string) *httptest.Response
 }
 
 // decodeBody unmarshals a JSON response, failing the test if it will not parse.
+//
+// The [T any] makes this a generic function: decodeBody[Campaign](t, rec)
+// returns a Campaign, decodeBody[[]Vehicle](t, rec) returns a slice of
+// Vehicles. Without generics this would need one helper per type, or would
+// return `any` and force every caller to type-assert.
 func decodeBody[T any](t *testing.T, rec *httptest.ResponseRecorder) T {
 	t.Helper()
 	var v T
