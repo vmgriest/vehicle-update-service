@@ -5,7 +5,7 @@
 -- idempotent file is easier to read than a versioned migration system.
 
 CREATE TABLE IF NOT EXISTS vehicles (
-    vin              TEXT PRIMARY KEY,
+    vin              TEXT PRIMARY KEY CHECK (btrim(vin) <> ''),
     model            TEXT NOT NULL,
     software_version TEXT NOT NULL
 );
@@ -35,10 +35,13 @@ CREATE TABLE IF NOT EXISTS vehicle_feature_codes (
 CREATE INDEX IF NOT EXISTS vehicle_feature_codes_code_idx
     ON vehicle_feature_codes (code);
 
+-- The non-empty CHECKs mirror what validate.go enforces on the way in. The
+-- application is the friendly gate (it explains which field is wrong); these
+-- are the backstop, so a bad row cannot arrive by any other route.
 CREATE TABLE IF NOT EXISTS campaigns (
-    id             TEXT PRIMARY KEY,
-    name           TEXT NOT NULL,
-    target_version TEXT NOT NULL,
+    id             TEXT PRIMARY KEY CHECK (btrim(id) <> ''),
+    name           TEXT NOT NULL    CHECK (btrim(name) <> ''),
+    target_version TEXT NOT NULL    CHECK (btrim(target_version) <> ''),
     status         TEXT NOT NULL DEFAULT 'DRAFT'
                         CHECK (status IN ('DRAFT', 'ACTIVE')),
     created_at     TIMESTAMPTZ NOT NULL DEFAULT now()

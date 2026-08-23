@@ -3,10 +3,9 @@
 A REST API for managing over-the-air software update campaigns for vehicles.
 Go + PostgreSQL.
 
-> **Status: setup and seeding done; the endpoints are not written yet.**
-> The schema, configuration, routing, server, and the seeder all work -- `go run
-> ./app seed` loads all 25 vehicles and is safe to re-run. The five endpoints
-> are still stubs. See [PLAN.md](PLAN.md) for what is left.
+> **Status: complete and tested.** All five endpoints are implemented, with 17
+> tests covering the success and error cases. What is left is the wrap-up notes
+> below (time spent). See [PLAN.md](PLAN.md).
 
 ## Requirements
 
@@ -40,11 +39,18 @@ go run ./app
 ## Test
 
 ```bash
-go test ./...
+go test ./...          # everything (needs Postgres running)
+go test ./... -short   # unit tests only, no database
 ```
 
-Tests use a separate `ota_test` database, created automatically the first time
-the container starts, so they never touch your development data.
+The integration tests run against a real PostgreSQL rather than a mock, because
+most of the behaviour worth testing lives in SQL. They use a separate
+`ota_test` database, created automatically the first time the container starts,
+and refuse to run at all if it is configured to be the same database as your
+development one.
+
+Each test clears campaign data first, so tests are independent and the order
+they run in does not matter.
 
 ## Example requests
 

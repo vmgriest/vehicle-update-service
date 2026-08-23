@@ -65,23 +65,10 @@ func runServer() error {
 
 	srv := &Server{store: &Store{pool: pool}}
 
-	// Go's standard router handles "POST /campaigns/{id}/vehicles" and
-	// r.PathValue("id") on its own, so no third-party router is needed.
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /vehicles", srv.listVehicles)
-	mux.HandleFunc("GET /campaigns", srv.listCampaigns)
-	mux.HandleFunc("POST /campaigns", srv.createCampaign)
-	mux.HandleFunc("GET /campaigns/{id}", srv.getCampaign)
-	mux.HandleFunc("POST /campaigns/{id}/vehicles", srv.addVehicleToCampaign)
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"status":"ok"}`))
-	})
-
 	port := env("HTTP_PORT", "8080")
 	httpServer := &http.Server{
 		Addr:    ":" + port,
-		Handler: logRequests(mux),
+		Handler: logRequests(srv.routes()),
 		// Explicit timeouts: the defaults are unlimited, which lets one slow
 		// client hold a connection open forever.
 		ReadTimeout:  5 * time.Second,
@@ -107,6 +94,26 @@ func runServer() error {
 		defer cancel()
 		return httpServer.Shutdown(shutdownCtx)
 	}
+}
+
+// routes maps paths to handlers.
+//
+// Go's standard router handles "POST /campaigns/{id}/vehicles" and
+// r.PathValue("id") on its own, so no third-party router is needed. It is a
+// method on Server rather than inline in runServer so the tests can exercise
+// the real routing table instead of calling handlers directly.
+func (s *Server) routes() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /vehicles", s.listVehicles)
+	mux.HandleFunc("GET /campaigns", s.listCampaigns)
+	mux.HandleFunc("POST /campaigns", s.createCampaign)
+	mux.HandleFunc("GET /campaigns/{id}", s.getCampaign)
+	mux.HandleFunc("POST /campaigns/{id}/vehicles", s.addVehicleToCampaign)
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"status":"ok"}`))
+	})
+	return mux
 }
 
 // connectDB opens the pool, checks it works, and applies the schema.

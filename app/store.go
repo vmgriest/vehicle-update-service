@@ -2,7 +2,11 @@ package main
 
 import (
 	"context"
+	"errors"
+	"fmt"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -12,70 +16,267 @@ type Store struct {
 	pool *pgxpool.Pool
 }
 
+// Postgres error codes worth reacting to. Checked through errors.As on a
+// *pgconn.PgError rather than by matching the message text, which changes
+// between server versions and locales.
+const (
+	pgUniqueViolation     = "23505"
+	pgForeignKeyViolation = "23503"
+)
+
+// querier is the subset of pgx both *pgxpool.Pool and pgx.Tx satisfy. It lets
+// the read helpers below run either on the pool directly or inside an open
+// transaction, without duplicating their SQL.
+type querier interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
 // ListVehicles returns every vehicle with its feature codes.
 //
-// TODO(phase 3): one query, not one per vehicle. Aggregate the codes with
-// array_agg over a LEFT JOIN and a GROUP BY. Note that array_agg over a
-// LEFT JOIN produces {NULL} rather than {} for a vehicle with no codes, so
-// wrap it in array_remove(..., NULL).
+// One query, not one per vehicle. The codes are aggregated in SQL, so the cost
+// does not grow with the number of vehicles the way a follow-up query each
+// would. array_agg over a LEFT JOIN yields {NULL} rather than {} for a vehicle
+// with no codes, hence array_remove.
 func (s *Store) ListVehicles(ctx context.Context) ([]Vehicle, error) {
-	panic("TODO: implement in phase 3")
+	rows, err := s.pool.Query(ctx, `
+		SELECT v.vin,
+		       v.model,
+		       v.software_version,
+		       array_remove(array_agg(vfc.code ORDER BY vfc.code), NULL) AS feature_codes
+		FROM vehicles v
+		LEFT JOIN vehicle_feature_codes vfc ON vfc.vin = v.vin
+		GROUP BY v.vin, v.model, v.software_version
+		ORDER BY v.vin`)
+	if err != nil {
+		return nil, fmt.Errorf("list vehicles: %w", err)
+	}
+	defer rows.Close()
+
+	// Starts empty rather than nil so an empty table encodes as [] and not null.
+	vehicles := []Vehicle{}
+	for rows.Next() {
+		var v Vehicle
+		if err := rows.Scan(&v.VIN, &v.Model, &v.SoftwareVersion, &v.FeatureCodes); err != nil {
+			return nil, fmt.Errorf("scan vehicle: %w", err)
+		}
+		vehicles = append(vehicles, v)
+	}
+	// rows.Err reports a failure that happened part-way through streaming;
+	// without this check a truncated result set looks like a short one.
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list vehicles: %w", err)
+	}
+
+	return vehicles, nil
 }
 
 // VehicleExists reports whether a VIN is known. Used for the 404 when adding a
 // vehicle to a campaign.
-//
-// TODO(phase 3): SELECT EXISTS(SELECT 1 FROM vehicles WHERE vin = $1)
 func (s *Store) VehicleExists(ctx context.Context, vin string) (bool, error) {
-	panic("TODO: implement in phase 3")
+	var exists bool
+	if err := s.pool.QueryRow(ctx,
+		`SELECT EXISTS(SELECT 1 FROM vehicles WHERE vin = $1)`, vin,
+	).Scan(&exists); err != nil {
+		return false, fmt.Errorf("check vehicle exists: %w", err)
+	}
+	return exists, nil
 }
 
 // UnknownFeatureCodes returns the codes that are not on any vehicle. An empty
 // result means every supplied code is known.
 //
-// TODO(phase 3): one round trip, using
-// WHERE code = ANY($1) against feature_codes, then diff against the input.
+// One round trip for the whole set: the codes are passed as an array, expanded
+// with unnest, and each is tested against vehicle_feature_codes. Asking about
+// vehicle_feature_codes rather than the feature_codes table is deliberate --
+// the spec's rule is "exists on at least one vehicle", which is a stronger
+// claim than "has been registered as a code".
 func (s *Store) UnknownFeatureCodes(ctx context.Context, codes []string) ([]string, error) {
-	panic("TODO: implement in phase 3")
+	if len(codes) == 0 {
+		return nil, nil
+	}
+
+	rows, err := s.pool.Query(ctx, `
+		SELECT c
+		FROM unnest($1::text[]) AS c
+		WHERE NOT EXISTS (
+		    SELECT 1 FROM vehicle_feature_codes vfc WHERE vfc.code = c
+		)`, codes)
+	if err != nil {
+		return nil, fmt.Errorf("check feature codes: %w", err)
+	}
+	defer rows.Close()
+
+	var unknown []string
+	for rows.Next() {
+		var code string
+		if err := rows.Scan(&code); err != nil {
+			return nil, fmt.Errorf("scan feature code: %w", err)
+		}
+		unknown = append(unknown, code)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("check feature codes: %w", err)
+	}
+
+	return unknown, nil
 }
 
-// ListCampaigns returns every campaign with its target codes and assigned VINs.
+// campaignColumns is shared by the list and single-row reads so the two cannot
+// drift apart.
 //
-// TODO(phase 3): same array_agg approach as ListVehicles, joining both
-// campaign_target_feature_codes and campaign_vehicles.
+// The target codes and the assigned VINs come from correlated subqueries, not
+// from two LEFT JOINs. Joining both at once would multiply the rows -- a
+// campaign with 2 codes and 4 vehicles would produce 8 rows, and each array
+// would come back with every value repeated. COALESCE is needed because
+// array_agg over no rows returns NULL, and a campaign with no vehicles must
+// still render as [].
+const campaignColumns = `
+	c.id,
+	c.name,
+	c.target_version,
+	c.status,
+	COALESCE((SELECT array_agg(t.code ORDER BY t.code)
+	          FROM campaign_target_feature_codes t
+	          WHERE t.campaign_id = c.id), '{}'::text[]) AS target_feature_codes,
+	COALESCE((SELECT array_agg(cv.vin ORDER BY cv.vin)
+	          FROM campaign_vehicles cv
+	          WHERE cv.campaign_id = c.id), '{}'::text[]) AS vehicle_vins`
+
+// ListCampaigns returns every campaign with its target codes and assigned VINs.
 func (s *Store) ListCampaigns(ctx context.Context) ([]Campaign, error) {
-	panic("TODO: implement in phase 3")
+	rows, err := s.pool.Query(ctx,
+		`SELECT `+campaignColumns+` FROM campaigns c ORDER BY c.created_at, c.id`)
+	if err != nil {
+		return nil, fmt.Errorf("list campaigns: %w", err)
+	}
+	defer rows.Close()
+
+	campaigns := []Campaign{}
+	for rows.Next() {
+		c, err := scanCampaign(rows)
+		if err != nil {
+			return nil, err
+		}
+		campaigns = append(campaigns, *c)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list campaigns: %w", err)
+	}
+
+	return campaigns, nil
 }
 
 // GetCampaign returns one campaign, or errNotFound.
-//
-// TODO(phase 3): pgx.ErrNoRows -> errNotFound.
 func (s *Store) GetCampaign(ctx context.Context, id string) (*Campaign, error) {
-	panic("TODO: implement in phase 3")
+	return getCampaign(ctx, s.pool, id)
+}
+
+// getCampaign is the shared read, usable on the pool or inside a transaction.
+func getCampaign(ctx context.Context, q querier, id string) (*Campaign, error) {
+	c, err := scanCampaign(q.QueryRow(ctx,
+		`SELECT `+campaignColumns+` FROM campaigns c WHERE c.id = $1`, id))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, errNotFound
+	}
+	return c, err
+}
+
+// scanCampaign reads one campaign row. pgx.Row and pgx.Rows both provide Scan,
+// so the list and single-row paths share this.
+func scanCampaign(row interface{ Scan(...any) error }) (*Campaign, error) {
+	var c Campaign
+	if err := row.Scan(&c.ID, &c.Name, &c.TargetVersion, &c.Status,
+		&c.TargetFeatureCodes, &c.VehicleVINs); err != nil {
+		return nil, err
+	}
+	return &c, nil
 }
 
 // CreateCampaign inserts the campaign, its target feature codes, and every
 // vehicle carrying at least one of those codes.
 //
-// TODO(phase 3): do all of it in ONE transaction, so a failure part-way cannot
-// leave a campaign with no vehicles. Assign the matched vehicles with
-//
-//	INSERT INTO campaign_vehicles (campaign_id, vin)
-//	SELECT $1, DISTINCT vin FROM vehicle_feature_codes WHERE code = ANY($2)
-//	ON CONFLICT DO NOTHING
-//
-// so the fan-out happens in the database. A duplicate id raises Postgres error
-// 23505; detect it with errors.As on *pgconn.PgError, never by matching the
-// error text, and return errAlreadyExists.
+// All of it happens in one transaction: a campaign must never end up stored
+// without the vehicles its target codes selected.
 func (s *Store) CreateCampaign(ctx context.Context, c Campaign) (*Campaign, error) {
-	panic("TODO: implement in phase 3")
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("begin transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }() // no-op once Commit has succeeded
+
+	// Status is optional from the caller; the column default supplies DRAFT.
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO campaigns (id, name, target_version, status)
+		VALUES ($1, $2, $3, COALESCE(NULLIF($4, ''), 'DRAFT'))`,
+		c.ID, c.Name, c.TargetVersion, c.Status); err != nil {
+		if isPgError(err, pgUniqueViolation) {
+			return nil, errAlreadyExists
+		}
+		return nil, fmt.Errorf("insert campaign: %w", err)
+	}
+
+	if len(c.TargetFeatureCodes) > 0 {
+		// ON CONFLICT DO NOTHING means a repeated code in the request collapses
+		// into a single target row instead of failing the insert.
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO campaign_target_feature_codes (campaign_id, code)
+			SELECT $1, unnest($2::text[])
+			ON CONFLICT DO NOTHING`, c.ID, c.TargetFeatureCodes); err != nil {
+			return nil, fmt.Errorf("insert target feature codes: %w", err)
+		}
+
+		// The fan-out from codes to vehicles happens in the database. DISTINCT
+		// collapses a vehicle that matches several of the target codes, so it
+		// is assigned once; ON CONFLICT DO NOTHING covers the same vehicle
+		// arriving twice for any other reason.
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO campaign_vehicles (campaign_id, vin)
+			SELECT DISTINCT $1, vfc.vin
+			FROM vehicle_feature_codes vfc
+			WHERE vfc.code = ANY($2::text[])
+			ON CONFLICT DO NOTHING`, c.ID, c.TargetFeatureCodes); err != nil {
+			return nil, fmt.Errorf("assign vehicles by feature code: %w", err)
+		}
+	}
+
+	// Read the finished campaign back inside the transaction, so what is
+	// returned is exactly what was committed.
+	created, err := getCampaign(ctx, tx, c.ID)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("commit: %w", err)
+	}
+
+	return created, nil
 }
 
 // AddVehicleToCampaign assigns one vehicle to a campaign.
 //
-// TODO(phase 3): INSERT ... ON CONFLICT DO NOTHING. That makes a repeat call a
-// no-op at the database level, which is safe even if two requests arrive at
-// once -- a SELECT-then-INSERT is not.
+// ON CONFLICT DO NOTHING makes a repeat call a no-op at the database level.
+// That is safe even when two requests arrive at once, which a
+// SELECT-then-INSERT is not: both could pass the check before either inserts.
 func (s *Store) AddVehicleToCampaign(ctx context.Context, campaignID, vin string) error {
-	panic("TODO: implement in phase 3")
+	_, err := s.pool.Exec(ctx, `
+		INSERT INTO campaign_vehicles (campaign_id, vin)
+		VALUES ($1, $2)
+		ON CONFLICT DO NOTHING`, campaignID, vin)
+	if err != nil {
+		// The handler checks both exist first and returns a 404. This is the
+		// backstop for the race where one is deleted in between.
+		if isPgError(err, pgForeignKeyViolation) {
+			return errNotFound
+		}
+		return fmt.Errorf("add vehicle to campaign: %w", err)
+	}
+	return nil
+}
+
+// isPgError reports whether err is a Postgres error with the given SQLSTATE.
+func isPgError(err error, code string) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == code
 }
