@@ -150,10 +150,18 @@ curl -s -i -X POST localhost:8080/campaigns \
 | `DELETE` | `/campaigns/{id}` | Delete a campaign and its assignments |
 | `DELETE` | `/campaigns/{id}/vehicles/{vin}` | Remove one vehicle from a campaign |
 | `GET` | `/healthz` | Liveness check |
+| `GET` | `/docs` | Interactive Swagger UI |
+| `GET` | `/openapi.yaml` | The raw OpenAPI spec |
 
-The last three are the assignment's optional improvements.
+The `PATCH`, both `DELETE`s, and the vehicle-remove route are the assignment's
+optional improvements. `/docs` and `/openapi.yaml` are not asked for by name,
+but they are what makes "OpenAPI documentation" something you can click through
+rather than a file you have to know to open.
 
-Full contract: [openapi.yaml](openapi.yaml).
+Full contract: [openapi.yaml](openapi.yaml), or browse it interactively at
+[localhost:8080/docs](http://localhost:8080/docs) once the server is running --
+"Try it out" works there because the page is served by the API itself, so
+there is no cross-origin request to block.
 
 ### Status codes
 
@@ -184,7 +192,7 @@ app/
 data/vehicles.json    seed data (this path is set by the assignment)
 docker-compose.yml    PostgreSQL
 create-test-db.sh     creates the test database on first container boot
-openapi.yaml          API contract
+openapi.yaml          API contract, also served live at /openapi.yaml and /docs
 .golangci.yml         linter configuration
 .github/workflows/    CI: build, vet, lint, and test on every push
 ```

@@ -128,6 +128,8 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("DELETE /campaigns/{id}", s.deleteCampaign)
 	mux.HandleFunc("POST /campaigns/{id}/vehicles", s.addVehicleToCampaign)
 	mux.HandleFunc("DELETE /campaigns/{id}/vehicles/{vin}", s.removeVehicleFromCampaign)
+	mux.HandleFunc("GET /openapi.yaml", serveOpenAPISpec)
+	mux.HandleFunc("GET /docs", serveDocsPage)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"status":"ok"}`))
