@@ -285,7 +285,7 @@ golangci-lint run             # lint
 
 ## Notes
 
-**Time spent:** 4 hours and 35 minutes
+**Time spent:** 6 hours and 30 minutes
 
 **Assumptions**
 
