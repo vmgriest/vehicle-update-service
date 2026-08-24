@@ -41,9 +41,9 @@ jobs:
       TEST_DATABASE_URL: postgres://ota:ci-not-a-secret@localhost:5432/ota_test?sslmode=disable
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v6
         with:
           # Read the version from go.mod rather than repeating it here, so the
           # two cannot drift apart.
@@ -73,8 +73,13 @@ jobs:
         with:
           version: v2.13.1
 
+      # -o /dev/null because plain `go build ./...` writes an executable named
+      # after the package directory -- on Linux that is `app`, which collides
+      # with the app/ directory and fails. (On Windows it is app.exe, which is
+      # why this passed locally and only broke here.) Nothing needs the binary;
+      # this step only has to prove the code compiles.
       - name: Build
-        run: go build ./...
+        run: go build -o /dev/null ./app
 
       - name: Test
         run: go test ./... -count=1 -race
